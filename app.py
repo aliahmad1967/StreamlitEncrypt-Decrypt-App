@@ -2,15 +2,18 @@ import streamlit as st
 import os
 import io
 import zipfile
-import shutil
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 from cryptography.hazmat.backends import default_backend
+import base64
 
-# الدوال الأساسية
+# --- Core Functions ---
+
 def get_secret_key():
-    return st.session_state.get("secret_key", b"0123456789abcdef0123456789abcdef")
+    """Retrieves the secret key from session state. Returns None if not set."""
+    return st.session_state.get("secret_key")
 
 def encrypt_data(data, key):
+    """Encrypts data using AES-256-CFB."""
     iv = os.urandom(16)
     cipher = Cipher(algorithms.AES(key), modes.CFB(iv), backend=default_backend())
     encryptor = cipher.encryptor()
@@ -18,6 +21,7 @@ def encrypt_data(data, key):
     return iv + encrypted
 
 def decrypt_data(data, key):
+    """Decrypts data using AES-256-CFB."""
     iv = data[:16]
     encrypted_data = data[16:]
     cipher = Cipher(algorithms.AES(key), modes.CFB(iv), backend=default_backend())
@@ -25,157 +29,142 @@ def decrypt_data(data, key):
     decrypted = decryptor.update(encrypted_data) + decryptor.finalize()
     return decrypted
 
-def zip_folder(folder_path):
+def zip_files(uploaded_files):
+    """Zips a list of uploaded files in memory."""
     zip_buffer = io.BytesIO()
     with zipfile.ZipFile(zip_buffer, 'w', zipfile.ZIP_DEFLATED) as zip_file:
-        for root, _, files in os.walk(folder_path):
-            for file in files:
-                file_path = os.path.join(root, file)
-                arcname = os.path.relpath(file_path, folder_path)
-                zip_file.write(file_path, arcname)
+        for uploaded_file in uploaded_files:
+            # Reset pointer just in case
+            uploaded_file.seek(0)
+            zip_file.writestr(uploaded_file.name, uploaded_file.read())
     return zip_buffer.getvalue()
 
-def decrypt_to_folder(encrypted_file, output_folder, key):
-    encrypted_content = encrypted_file.read()
-    decrypted_data = decrypt_data(encrypted_content, key)
-    with zipfile.ZipFile(io.BytesIO(decrypted_data)) as z:
-        z.extractall(output_folder)
+def extract_zip_and_display(zip_data):
+    """Extracts a zip archive in memory and displays file previews and download buttons."""
+    with zipfile.ZipFile(io.BytesIO(zip_data)) as z:
+        for file_name in z.namelist():
+            st.write(f"📄 {file_name}")
+            file_data = z.read(file_name)
+            if file_name.endswith(('.png', '.jpg', '.jpeg', '.gif')):
+                st.image(file_data)
+            elif file_name.endswith(('.mp4', '.webm', '.ogg')):
+                st.video(file_data)
+            elif file_name.endswith(('.mp3', '.wav', '.ogg')):
+                st.audio(file_data)
+            elif file_name.endswith('.pdf'):
+                st.download_button(f"⬇️ تحميل {file_name}", file_data, file_name)
+                st.write("📖 لا يمكن عرض PDF مباشرًا، يرجى التحميل.")
+            elif file_name.endswith('.txt'):
+                st.text(file_data.decode(errors='ignore'))
+            else:
+                st.download_button(f"⬇️ تحميل {file_name}", file_data, file_name)
 
-def preview_files(folder_path):
-    file_count = 0
-    for root, _, files in os.walk(folder_path):
-        for file in files:
-            file_count += 1
-            file_path = os.path.join(root, file)
-            st.write(f"📄 {file}")
-            if file.lower().endswith(('.png', '.jpg', '.jpeg', '.gif')):
-                st.image(file_path)
-            elif file.lower().endswith(('.mp4', '.mov', '.avi')):
-                st.video(file_path)
-            elif file.lower().endswith(('.mp3', '.wav', '.ogg')):
-                st.audio(file_path)
-            elif file.lower().endswith('.pdf'):
-                with open(file_path, "rb") as f:
-                    st.download_button(label=f"📄 تحميل {file}", data=f, file_name=file, key=file_path)
-            elif file.lower().endswith(('.txt', '.log', '.md')):
-                with open(file_path, "r", encoding="utf-8", errors="ignore") as f:
-                    st.text_area(f"📄 {file}", f.read(), height=200)
-            with open(file_path, "rb") as f:
-                st.download_button(label=f"⬇️ تحميل {file}", data=f, file_name=file, key=file_path+"download")
-    return file_count
-
-def zip_entire_folder(folder_path, zip_path):
-    with zipfile.ZipFile(zip_path, 'w', zipfile.ZIP_DEFLATED) as zip_file:
-        for root, _, files in os.walk(folder_path):
-            for file in files:
-                file_path = os.path.join(root, file)
-                arcname = os.path.relpath(file_path, folder_path)
-                zip_file.write(file_path, arcname)
-
-st.set_page_config(page_title="🔐 تشفير وفك تشفير الملفات", layout="centered")
+st.set_page_config(page_title="تشفير وفك تشفير الملفات", layout="centered")
 
 st.markdown(
     """
     <style>
-    body, .css-18e3th9, .css-1d391kg {direction: RTL; text-align: right; font-family: 'Cairo', sans-serif;}
-    .stButton>button {
-        background-color: #4CAF50;
-        color: white;
-        border-radius: 12px;
-        padding: 10px 20px;
-        border: none;
-        font-size: 18px;
-        transition: all 0.3s ease;
-    }
-    .stButton>button:hover {
-        background-color: #45a049;
-        transform: scale(1.05);
-    }
-    .stFileUploader>div {
-        border: 3px dashed #4CAF50;
-        border-radius: 15px;
-        background-color: #f9f9f9;
-        padding: 20px;
-        transition: all 0.3s ease;
-    }
-    .stFileUploader>div:hover {
-        background-color: #e6f7e6;
-    }
-    .stDownloadButton>button {
-        background-color: #2196F3;
-        color: white;
-        border-radius: 12px;
-        padding: 10px 20px;
-        font-size: 16px;
-        transition: all 0.3s ease;
-    }
-    .stDownloadButton>button:hover {
-        background-color: #0b7dda;
-        transform: scale(1.05);
-    }
-    .stTextArea>div>textarea {
-        border-radius: 10px;
-        border: 2px solid #4CAF50;
-    }
-    </style>
-    <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;700&display=swap" rel="stylesheet">
+    body, .css-18e3th9, .css-1d391kg {direction: RTL; text-align: right;}
     """,
     unsafe_allow_html=True
 )
 
-st.title("🔐 تطبيق تشفير وفك تشفير الملفات")
+lang = st.sidebar.selectbox("🌐 اختر اللغة", ["العربية", "English"])
 
-with st.expander("🔑 تعيين مفتاح (اختياري)"):
-    key_input = st.text_input("أدخل مفتاح التشفير (32 حرف):", type="password")
+if lang == "العربية":
+    t = {
+        "title": "🔐 تطبيق تشفير وفك تشفير الملفات",
+        "upload": "📂 الرجاء سحب وإفلات الملفات هنا:",
+        "encrypt": "🔒 تشفير الملفات",
+        "decrypt": "🔓 فك تشفير الملفات",
+        "success_upload": "✅ تم تحميل الملفات بنجاح!",
+        "success_encrypt": "✅ تم التشفير بنجاح!",
+        "success_decrypt": "✅ تم فك التشفير بنجاح!",
+        "error": "❌ خطأ: الملف غير صالح أو مشفر بمفتاح مختلف.",
+        "download_encrypted": "⬇️ تحميل الملف المشفر",
+        "download_decrypted_zip": "⬇️ تحميل كل الملفات (ZIP)",
+        "set_key": "🔑 تعيين مفتاح التشفير",
+        "key_input": "أدخل مفتاح التشفير (32 حرف):",
+        "show_files": "📂 عرض الملفات المفكوكة",
+    }
+else:
+    t = {
+        "title": "🔐 File Encryption & Decryption App",
+        "upload": "📂 Please drag and drop files here:",
+        "encrypt": "🔒 Encrypt Files",
+        "decrypt": "🔓 Decrypt Files",
+        "success_upload": "✅ Files uploaded successfully!",
+        "success_encrypt": "✅ Encryption successful!",
+        "success_decrypt": "✅ Decryption successful!",
+        "error": "❌ Error: Invalid file or wrong key.",
+        "download_encrypted": "⬇️ Download Encrypted File",
+        "download_decrypted_zip": "⬇️ Download All Files (ZIP)",
+        "set_key": "🔑 Set Encryption Key",
+        "key_input": "Enter encryption key (32 chars):",
+        "show_files": "📂 Show Decrypted Files",
+    }
+
+st.title(t["title"])
+
+with st.expander(t["set_key"]):
+    key_input = st.text_input(t["key_input"], type="password")
     if len(key_input) == 32:
         st.session_state["secret_key"] = key_input.encode()
-        st.success("✅ تم تعيين المفتاح!")
+        st.success("✅ Key set successfully!")
     elif key_input:
-        st.warning("⚠️ يجب أن يكون المفتاح 32 حرف بالضبط.")
+        st.warning("⚠️ Key must be exactly 32 characters.")
 
-# تشفير مجلد
-st.markdown("---")
-st.subheader("🔒 تشفير مجلد")
-folder_path = st.text_input("📁 أدخل مسار المجلد الذي تريد تشفيره:")
+uploaded_files = st.file_uploader(t["upload"], accept_multiple_files=True)
 
-if st.button("🔒 ابدأ التشفير"):
-    if folder_path and os.path.isdir(folder_path):
-        key = get_secret_key()
-        zipped_data = zip_folder(folder_path)
-        encrypted_data = encrypt_data(zipped_data, key)
+if uploaded_files:
+    st.success(t["success_upload"])
 
-        st.download_button("⬇️ تحميل الملف المشفر", data=encrypted_data, file_name="encrypted_file.bin", key="encrypted_download")
-        st.success("✅ تم التشفير بنجاح!")
-    else:
-        st.error("❌ تحقق من صحة المجلد.")
+    col1, col2 = st.columns(2)
 
-# فك تشفير ملف
-st.markdown("---")
-st.subheader("🔓 فك تشفير الملف")
-uploaded_file = st.file_uploader("📂 اسحب وأسقط الملف المشفر هنا، أو اضغط للرفع:")
+    with col1:
+        if st.button(t["encrypt"]):
+            key = get_secret_key()
+            if key:
+                zipped_data = zip_files(uploaded_files)
+                encrypted_data = encrypt_data(zipped_data, key)
 
-if uploaded_file:
-    output_folder = st.text_input("📂 أدخل مسار مجلد الحفظ:")
+                st.download_button(
+                    label=t["download_encrypted"],
+                    data=encrypted_data,
+                    file_name="encrypted_files.bin",
+                    mime="application/octet-stream"
+                )
+                st.success(t["success_encrypt"])
+            else:
+                st.error("🔑" + " " + t["key_input"])
 
-    if st.button("🔓 ابدأ فك التشفير"):
-        if output_folder:
-            os.makedirs(output_folder, exist_ok=True)
-            try:
-                key = get_secret_key()
-                decrypt_to_folder(uploaded_file, output_folder, key)
-                st.success("✅ تم فك التشفير بنجاح!")
+    with col2:
+        # Disable decrypt button if more than one file is uploaded.
+        disable_decrypt = len(uploaded_files) != 1
+        if st.button(t["decrypt"], disabled=disable_decrypt):
+            key = get_secret_key()
+            if key:
+                encrypted_file = uploaded_files[0]
+                encrypted_content = encrypted_file.read()
 
-                with st.expander("👁️ معاينة الملفات:"):
-                    file_count = preview_files(output_folder)
-                    st.info(f"📊 عدد الملفات المفككة: {file_count}")
+                try:
+                    decrypted_data = decrypt_data(encrypted_content, key)
+                    st.success(t["success_decrypt"])
 
-                    zip_path = os.path.join(output_folder, "all_files.zip")
-                    zip_entire_folder(output_folder, zip_path)
+                    st.download_button(
+                        label=t["download_decrypted_zip"],
+                        data=decrypted_data,
+                        file_name="decrypted_files.zip",
+                        mime="application/zip"
+                    )
 
-                    with open(zip_path, "rb") as f:
-                        st.download_button(label="⬇️ تحميل كل الملفات كمجلد مضغوط", data=f, file_name="all_files.zip", key="all_files_zip")
+                    with st.expander(t["show_files"]):
+                        extract_zip_and_display(decrypted_data)
 
-            except Exception as e:
-                st.error(f"❌ خطأ: {e}")
-        else:
-            st.error("❌ الرجاء تحديد مسار مجلد الحفظ.")
+                except Exception as e:
+                    st.error(t["error"])
+            else:
+                st.error("🔑" + " " + t["key_input"])
+
+# The code from this point downwards is being removed as it's based on flawed local path logic.
+# The main file uploader at the top of the script will be the single point of interaction.
